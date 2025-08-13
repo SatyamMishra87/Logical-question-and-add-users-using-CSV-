@@ -1,0 +1,204 @@
+const express = require("express");
+const router = express.Router();
+const Cart = require('../models/cart')
+const Product = require('../models/Product')
+const user = require('../models/user');
+const { jwtMiddleware, authorizerole } = require("../middleware/jwtMiddleware");
+
+
+router.post("/addToCart", jwtMiddleware, authorizerole("user"), async (req, res) => {
+  const { productId, quantity } = req.body;
+
+  if (!productId || !quantity) {
+    return res.status(404).json({ msg: "productId and quantity is required" });
+  }
+
+  const product = await Product.findById(productId);
+    if (!product) {
+      console.log("Product Not Found:", productId);
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+
+  let cart = await Cart.findOne({ userId: req.userdata.id });
+  console.log("cart data is ", cart)
+  if (!cart) {
+    cart = new Cart({ userId: req.userdata.id, items: [] });
+  }
+
+
+  const existingItem = cart.items.findIndex((item) => {
+    return item.productId.toString() === productId
+  })
+
+  if (existingItem === -1) {
+    cart.items.push({ productId, quantity });
+  } else {
+    cart.items[existingItem].quantity += quantity;
+  }
+
+
+  cart.updatedAt = new Date();
+  await cart.save();
+  res.status(200).json({
+    success: true,
+    data: cart,
+  });
+})
+
+
+router.get("/getCart", jwtMiddleware, authorizerole("user"), async (req, res) => {
+  const cartItem = await Cart.findOne({ userId: req.userdata.id }).populate("items.productId");
+  res.status(200).json({ cartItem });
+})
+
+
+
+router.get("/deleteCart/:pid", jwtMiddleware, authorizerole("manager"), async (req, res) => {
+ const pid = req.params.pid;
+ const cartItem = await Cart.findByIdAndDelete(pid);
+ res.status(200).json({msg : "deleted successfull"});
+})
+
+module.exports = router;
+
+
+/*
+const Cart = require("../../models/Cart");
+const Product = require("../../models/Product");
+
+const addToCart = async (req, res) => {
+  try {
+    const { userId, productId, quantity } = req.body;
+
+    console.log("Received Data:", req.body);
+    console.log("Types - userId:", typeof userId, "productId:", typeof productId, "quantity:", typeof quantity);
+
+    if (!userId || !productId || quantity <= 0) {
+      console.log("Validation Failed: Invalid data provided!");
+      return res.status(400).json({ success: false, message: "Invalid data provided!" });
+    }
+
+    const product = await Product.findById(productId);
+    if (!product) {
+      console.log("Product Not Found:", productId);
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+
+    let cart = await Cart.findOne({ userId });
+    if (!cart) cart = new Cart({ userId, items: [] });
+
+    const findCurrentProductIndex = cart.items.findIndex((item) => item.productId.toString() === productId);
+
+    if (findCurrentProductIndex === -1) {
+      cart.items.push({ productId, quantity });
+    } else {
+      cart.items[findCurrentProductIndex].quantity += quantity;
+    }
+
+    await cart.save();
+    console.log("Cart Updated Successfully!", cart);
+    res.status(200).json({ success: true, data: cart });
+  } catch (error) {
+    console.log("Error in addToCart:", error);
+    res.status(500).json({ success: false, message: "Error" });
+  }
+};
+
+const fetchCartItems = async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    if (!userId) {
+      return res.status(400).json({ success: false, message: "User id is mandatory!" });
+    }
+
+    const cart = await Cart.findOne({ userId }).populate({
+      path: "items.productId",
+      select: "image title price salePrice",
+    });
+
+    if (!cart) return res.status(404).json({ success: false, message: "Cart not found!" });
+
+    cart.items = cart.items.filter((item) => item.productId);
+    await cart.save();
+
+    const populateCartItems = cart.items.map((item) => ({
+      productId: item.productId._id,
+      image: item.productId.image,
+      title: item.productId.title,
+      price: item.productId.price,
+      salePrice: item.productId.salePrice,
+      quantity: item.quantity,
+    }));
+
+    res.status(200).json({ success: true, data: { ...cart._doc, items: populateCartItems } });
+  } catch (error) {
+    console.log("Error in fetchCartItems:", error);
+    res.status(500).json({ success: false, message: "Error" });
+  }
+};
+
+const updateCartItemQty = async (req, res) => {
+  try {
+    const { userId, productId, quantity } = req.body;
+
+    if (!userId || !productId || quantity <= 0) {
+      return res.status(400).json({ success: false, message: "Invalid data provided!" });
+    }
+
+    const cart = await Cart.findOne({ userId });
+    if (!cart) return res.status(404).json({ success: false, message: "Cart not found!" });
+
+    const findCurrentProductIndex = cart.items.findIndex((item) => item.productId.toString() === productId);
+    if (findCurrentProductIndex === -1) return res.status(404).json({ success: false, message: "Cart item not present!" });
+
+    cart.items[findCurrentProductIndex].quantity = quantity;
+    await cart.save();
+
+    await cart.populate({ path: "items.productId", select: "image title price salePrice" });
+    const populateCartItems = cart.items.map((item) => ({
+      productId: item.productId?._id,
+      image: item.productId?.image,
+      title: item.productId?.title || "Product not found",
+      price: item.productId?.price,
+      salePrice: item.productId?.salePrice,
+      quantity: item.quantity,
+    }));
+
+    res.status(200).json({ success: true, data: { ...cart._doc, items: populateCartItems } });
+  } catch (error) {
+    console.log("Error in updateCartItemQty:", error);
+    res.status(500).json({ success: false, message: "Error" });
+  }
+};
+
+const deleteCartItem = async (req, res) => {
+  try {
+    const { userId, productId } = req.params;
+    if (!userId || !productId) return res.status(400).json({ success: false, message: "Invalid data provided!" });
+
+    const cart = await Cart.findOne({ userId }).populate({ path: "items.productId", select: "image title price salePrice" });
+    if (!cart) return res.status(404).json({ success: false, message: "Cart not found!" });
+
+    cart.items = cart.items.filter((item) => item.productId._id.toString() !== productId);
+    await cart.save();
+
+    await cart.populate({ path: "items.productId", select: "image title price salePrice" });
+    const populateCartItems = cart.items.map((item) => ({
+      productId: item.productId?._id,
+      image: item.productId?.image,
+      title: item.productId?.title || "Product not found",
+      price: item.productId?.price,
+      salePrice: item.productId?.salePrice,
+      quantity: item.quantity,
+    }));
+
+    res.status(200).json({ success: true, data: { ...cart._doc, items: populateCartItems } });
+  } catch (error) {
+    console.log("Error in deleteCartItem:", error);
+    res.status(500).json({ success: false, message: "Error" });
+  }
+};
+
+module.exports = { addToCart, updateCartItemQty, deleteCartItem, fetchCartItems };
+*/
